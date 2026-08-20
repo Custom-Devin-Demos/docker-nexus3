@@ -16,7 +16,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-FROM registry.access.redhat.com/ubi8/ubi-minimal
+# Pin the UBI 9 minimal base image by digest (instead of the floating :latest tag) for reproducible
+# builds and a stable image identity. This digest is
+# registry.access.redhat.com/ubi9/ubi-minimal:latest as of 2026-08-20; update it deliberately when
+# moving to a newer UBI build. The registry.access.redhat.com form (rather than the Docker Hub
+# redhat/ubi9-minimal form) keeps scripts/BaseImageReference.groovy on its RedHatBaseImageReference
+# branch.
+FROM registry.access.redhat.com/ubi9/ubi-minimal@sha256:8eb2830d0936237fc13a1f2f7e45aecf90d69043380ad167fad0343632937f41
 
 LABEL name="Nexus Repository Manager" \
       maintainer="Sonatype <support@sonatype.com>" \
@@ -42,7 +48,7 @@ LABEL name="Nexus Repository Manager" \
 
 ARG NEXUS_VERSION=3.70.1-02
 ARG NEXUS_DOWNLOAD_URL=https://download.sonatype.com/nexus/3/nexus-${NEXUS_VERSION}-unix.tar.gz
-ARG NEXUS_DOWNLOAD_SHA256_HASH=29952f663982bd9781d5bc352471727826943452cfe8e9aa0e9b60ad01531d1b
+ARG NEXUS_DOWNLOAD_SHA256_HASH=a016a9a66f1645c8320f91d6a8928f6cc1e3970094a3dcb9f85b41d8aab53c21
 
 # configure nexus runtime
 ENV SONATYPE_DIR=/opt/sonatype
@@ -55,10 +61,14 @@ ENV NEXUS_HOME=${SONATYPE_DIR}/nexus \
 # Install Java & tar
 RUN microdnf update -y \
     && microdnf --setopt=install_weak_deps=0 --setopt=tsflags=nodocs install -y \
-    java-1.8.0-openjdk-headless tar procps shadow-utils gzip \
+    java-1.8.0-openjdk-headless tar procps-ng shadow-utils gzip glibc-langpack-en \
     && microdnf clean all \
+    && find /usr/lib/jvm -maxdepth 2 -name demo -type d -exec rm -rf {} + \
     && groupadd --gid 200 -r nexus \
     && useradd --uid 200 -r nexus -g nexus -s /bin/false -d /opt/sonatype/nexus -c 'Nexus Repository Manager user'
+
+ENV LANG=en_US.UTF-8
+ENV LC_ALL=en_US.UTF-8
 
 WORKDIR ${SONATYPE_DIR}
 
@@ -82,8 +92,11 @@ RUN echo "#!/bin/bash" >> ${SONATYPE_DIR}/start-nexus-repository-manager.sh \
     && chmod a+x ${SONATYPE_DIR}/start-nexus-repository-manager.sh \
     && sed -e '/^nexus-context/ s:$:${NEXUS_CONTEXT}:' -i ${NEXUS_HOME}/etc/nexus-default.properties
 
-RUN microdnf remove -y shadow-utils
-#RUN microdnf remove -y gzip shadow-utils
+# Remove CUPS, ignore the fact openjdk depends on it
+# Remove expat, nss-> crypto-policies-scripts -> python3 -> expat
+RUN microdnf remove -y shadow-utils \
+    && rpm --erase --nodeps cups-libs \
+    && rpm --erase --nodeps expat
 
 VOLUME ${NEXUS_DATA}
 
